@@ -3,7 +3,7 @@ from urllib.request import Request, urlopen
 
 from .utils import ReconError
 
-USER_AGENT = "recon-toolkit/1.0 (+https://github.com/MohamedAbu-Al-Saud/recon-toolkit)"
+USER_AGENT = "recon-toolkit/1.0 (+https://github.com/MohamedAbuAl-Saud/recon-toolkit)"
 
 EXPECTED_HEADERS = [
     ("content-security-policy", "medium", "Content-Security-Policy", "Mitigates cross-site scripting and data injection."),
