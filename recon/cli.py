@@ -19,6 +19,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="recon-toolkit",
         description="Port scanning, subdomain enumeration and HTTP header auditing in one CLI.",
+        epilog='Mohamed Abu Al-Saud Izzat - Telegram @A_Y_TR - © 2026 Mohamed Abu Al-Saud Izzat. All rights reserved.',
     )
     parser.add_argument("--version", action="version", version="recon-toolkit " + __version__)
     commands = parser.add_subparsers(dest="command", required=True)

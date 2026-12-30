@@ -167,3 +167,12 @@ This tool sends real network traffic. Use it only against systems you own or hav
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Author
+
+Mohamed Abu Al-Saud Izzat
+Telegram: @A_Y_TR
+
+## Copyright
+
+© 2026 Mohamed Abu Al-Saud Izzat. All rights reserved.
