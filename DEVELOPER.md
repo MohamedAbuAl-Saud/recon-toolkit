@@ -1,48 +1,48 @@
-# دليل المطوّر — recon-toolkit
+# Developer guide
 
-الملف ده ليك انت بس، بيشرح كل ملف في المشروع بالبلدي عشان تقدر تعدّل فيه وانت فاهم هو بيعمل ايه.
+How recon-toolkit is put together, file by file, and how to extend it.
 
-## المشروع بيعمل ايه من الأول للآخر
+## Flow
 
-انت بتكتب `python3 -m recon headers example.com`. الـ CLI بيقرأ الأمر، ينده على الموديول المسؤول، الموديول بيرجع نتيجة، و`report.py` بيحوّلها JSON و Markdown. مفيش أي مكتبة خارجية، كله من بايثون نفسها، عشان تشتغل على أي جهاز من غير تنزيل حاجات.
+`python3 -m recon headers example.com` enters `recon/cli.py`, which parses the arguments, calls the module for that command, and hands the result to `recon/report.py`, which writes JSON and Markdown. No third party packages are used at runtime; everything is the Python standard library.
 
-## الملفات
+## Files
 
 ### `recon/cli.py`
-ده المدخل. بيعرّف الأوامر الأربعة (`scan` و`subdomains` و`headers` و`full`) وخيارات كل أمر زي `--ports` و`--workers` و`--json-out`. بيعمل حاجتين مهمين: بيحوّل الخيارات اللي جاية من الشاشة لأرقام وإعدادات، وبعدين بينده على الدالة اللي بتعمل الشغل وبيجمع ناتجها في تقرير واحد. لو حصل خطأ في الشبكة أو في رقم بورت غلط، بيمسكه ويطبع رسالة قصيرة ويرجع كود 1 بدل ما يرمي stack trace في وش المستخدم.
+
+The entry point. It defines the four commands (`scan`, `subdomains`, `headers`, `full`) and their options, converts the raw strings into ports and numbers, builds the report sections, and catches `ReconError`, `ValueError` and `OSError` to print a short message and return exit code 1 instead of a stack trace.
 
 ### `recon/portscan.py`
-ده قلب السكانر. فيه تلات حاجات:
-- `SERVICE_MAP`: جدول أرقام البورتات وأسماء الخدمات المشهورة، عشان التقرير يقول `ssh` بدل `22`.
-- `parse_ports`: بيحوّل اللي المستخدم كتبه (`top` أو `1-1024` أو `22,80,443`) لقائمة أرقام نظيفة من غير تكرار ومرتبة.
-- `scan_host`: بيوزع البورتات على ThreadPool. كل ثريد بيفتح اتصال TCP حقيقي (مش SYN خفي) ولو نجح بيرجع البورت مع زمن الاستجابة وأول سطر من البانر. لو الاتصال اترفض بيرجع `None` والبورت مايتسجلش.
 
-البانر بيتبعت له طلب HTTP صغير لو البورت من بورتات الويب، غير كده بيستنى يقرأ أي حاجة السيرفر بيبعتها لوحده.
+- `SERVICE_MAP` maps port numbers to service names so the report reads `ssh` instead of `22`.
+- `parse_ports` turns `top`, `1-1024` or `22,80,443` into a sorted, de-duplicated list.
+- `scan_host` spreads the ports across a thread pool. Each worker opens a real TCP connection, records the response time, and grabs the first banner line.
+- `grab_banner` sends a minimal HTTP request on web ports and reads whatever the service says on the others.
 
 ### `recon/subdomains.py`
-بيجيب الأسماء المرشحة من مصدرين: wordlist جاهزة جوه الملف (٦٠ اسم شائع) أو ملف انت بتبعته بـ`--wordlist`، وكمان من سجلات الشهادات على `crt.sh` اللي بتفضح أي سب دومين اتطلع شهادة له قبل كده. بعد كده بيحاول يحل كل اسم بـ`getaddrinfo`، واللي بيرجع له IP بيتسجل. لو النت قطع أو `crt.sh` مردّش، بيرجع قائمة فاضية ويكمّل بالـ wordlist بدل ما يقع.
+
+Candidates come from a built-in 60 label wordlist or from `--wordlist`, plus certificate transparency entries from `crt.sh`. Each candidate is resolved with `getaddrinfo` and only the ones that resolve are reported. A failed network call returns an empty list instead of raising, so the wordlist path still works offline.
 
 ### `recon/headers.py`
-بيعمل طلب HTTP واحد ويقرا الهيدرز اللي رجعت. بعد كده بيطبّق قواعد ثابتة:
-- هيدرز أمنية لازم تكون موجودة (CSP، HSTS، X-Frame-Options، X-Content-Type-Options، Referrer-Policy، Permissions-Policy) وكل واحدة ليها severity.
-- فحص المحتوى: CSP فيها `unsafe-inline` أو `*`، أو HSTS مدتها أقل من ٦ شهور، أو CORS مفتوح للكل ومعاه credentials.
-- الكوكيز: كل كوكي بيتفكك وبيتشاف لو ناقص Secure أو HttpOnly أو SameSite.
-- البانرات: `Server` و`X-Powered-By` وغيرها بتتسجل كـ info لأنها بتقول للمهاجم انت شغال بأي نسخة.
-كل قاعدة بترجع finding فيه `id` ثابت عشان تقدر تقارن تقريرين وتشوف الجديد.
+
+Fetches the URL once and applies the rules: required security headers, weak CSP, short HSTS, CORS wildcard with credentials, cookies missing `Secure`/`HttpOnly`/`SameSite`, plain HTTP without a redirect, and technology banners. Every finding carries a stable `id`, a `severity`, a `title`, a `detail` and the `evidence` that triggered it, so two reports can be compared.
 
 ### `recon/report.py`
-مسؤول عن الشكل النهائي. `build_report` بيجمع الأقسام ويحسب ملخص الدرجات. `write_json` بيكتب JSON منسق. `write_markdown` بيكتب تقرير Markdown فيه جداول لكل قسم، مرتب بالخطورة من الأعلى للأقل، عشان تقدر تبعته لحد على طول.
+
+`build_report` collects the sections and counts findings by severity. `write_json` writes the machine readable report. `write_markdown` writes a report with a table per section, ordered by severity.
 
 ### `recon/utils.py`
-حاجات صغيرة مشتركة: تنظيف اسم الهدف (يشيل `https://` والمسارات)، ومعرفة لو الهدف IP ولا دومين، وحل الاسم لأكتر من عنوان، وفحص لو العنوان داخلي.
+
+Target normalisation (strip scheme and path), IP detection, resolution, and a private address check.
 
 ### `tests/`
-اختبارات حقيقية مش شكلية. `test_portscan.py` بيفتح سوكيت محلي على الجهاز وبيتأكد إن السكانر شايفه، وبيقفل السوكيت ويتأكد إنه مبقاش شايفه. `test_headers.py` بيبني ردود HTTP وهمية وبيتأكد إن كل قاعدة بتطلع الـ finding الصح. `test_subdomains.py` بيستبدل الدوال اللي بتكلم الشبكة بدوال مزيفة عشان الاختبار يبقى سريع ومستقر. `test_report.py` بيتأكد إن JSON بيرجع زي ما اتكتب وإن الـ Markdown فيه الجداول.
 
-## لو عايز تضيف قاعدة فحص جديدة
+Real tests rather than placeholders: `test_portscan.py` opens a local listening socket and asserts the scanner sees it, then closes it and asserts it does not. `test_headers.py` feeds recorded responses through the rules. `test_subdomains.py` replaces the network calls with fakes. `test_report.py` checks both writers.
 
-افتح `recon/headers.py`، ضيف القاعدة في `audit_headers` بالشكل ده: `id` ثابت، `severity`، `title`، `detail`، `evidence`. بعدها ضيف اختبار في `tests/test_headers.py` يبني الرد اللي فيه المشكلة ويتأكد إن القاعدة طلعت. مفيش حاجة تانية محتاجة تتغير، التقرير هيلتقط الـ finding لوحده.
+## Adding a rule
 
-## لو عايز تضيف أمر جديد
+Open `recon/headers.py`, add the check inside `audit_headers` with a stable `id`, a `severity`, a `title`, a `detail` and `evidence`. Add a test in `tests/test_headers.py` that builds the response which triggers it. The report picks the finding up automatically.
 
-اعمله parser في `build_parser` جوه `cli.py`، واكتب دالة بترجع section بنفس الشكل (`name`، `title`، `kind`، `findings`)، ونادي عليها في `run`. التقرير هيتولى الباقي.
+## Adding a command
+
+Add a parser in `build_parser` inside `cli.py`, write a function that returns a section in the same shape (`name`, `title`, `kind`, `findings`), and call it from `run`.
